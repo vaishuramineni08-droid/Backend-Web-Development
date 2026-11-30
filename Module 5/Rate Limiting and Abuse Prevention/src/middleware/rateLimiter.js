@@ -1,26 +1,54 @@
-'use strict';
-// middleware/rateLimiter.js
-//
-// YOUR TASK: replace this pass-through with a real rate limiter.
-//
-// Right now this middleware lets EVERY request through, so the login route can be
-// brute-forced without limit. Build a strict limiter with `express-rate-limit`
-// (already in package.json) that is exported as the middleware used by the three
-// auth routes in src/routes/auth.js.
-//
-// Requirements (checked by the tests):
-//   - windowMs: 15 minutes
-//   - max: 5 attempts per window per IP
-//   - after the limit, respond with 429 and a `Retry-After` header
-//   - standardHeaders: true, legacyHeaders: false
-//   - (recommended) skipSuccessfulRequests: true so only FAILED attempts count
-//
-// Also add a COMMENT explaining how a Redis-backed store (rate-limit-redis) would
-// replace the default in-memory store in a multi-instance deployment, and why the
-// in-memory store is not enough when several instances run behind a load balancer.
-//
-// Hint: express-rate-limit returns a middleware function — export it directly:
-//   const rateLimit = require('express-rate-limit');
-//   module.exports = rateLimit({ ...options });
 
-module.exports = (req, res, next) => next(); // TODO: replace this stub
+'use strict';
+
+// middleware/rateLimiter.js
+
+const rateLimit = require('express-rate-limit');
+
+const authLimiter = rateLimit({
+  // Allow 5 attempts within 15 minutes
+  windowMs: 15 * 60 * 1000,
+
+  // Maximum 5 attempts per IP
+  max: 5,
+
+  // Count only failed requests
+  skipSuccessfulRequests: true,
+
+  // Enable standard rate limit headers
+  standardHeaders: true,
+  legacyHeaders: false,
+
+  // Send 429 when the limit is exceeded
+  handler: (req, res) => {
+    const resetTime = req.rateLimit.resetTime;
+
+    const retryAfter = resetTime
+      ? Math.max(
+          1,
+          Math.ceil((resetTime.getTime() - Date.now()) / 1000)
+        )
+      : 900;
+
+    res.setHeader('Retry-After', String(retryAfter));
+
+    res.status(429).json({
+      error: 'Too many requests, please try again later.'
+    });
+  }
+
+  /*
+   * Redis-backed store:
+   * In a multi-instance deployment, we can use RedisStore
+   * from rate-limit-redis instead of the default in-memory store.
+   *
+   * The in-memory store maintains separate counters for each
+   * Node.js instance. Behind a load balancer, requests may reach
+   * different instances, allowing users to exceed the intended limit.
+   *
+   * Redis provides one shared counter for all instances, ensuring
+   * that the rate limit is applied consistently across the cluster.
+   */
+});
+
+module.exports = authLimiter;
